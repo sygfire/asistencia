@@ -41,6 +41,7 @@
     <label for="modalidad">Modalidad</label>
     <select id="modalidad" required><option value="">Elija…</option><option>Proyecto</option><option>Oficina</option><option>Remoto</option></select>
     <div id="cajaSitio" hidden><label for="sitio">Proyecto o sitio</label><select id="sitio"></select></div>
+    <div id="cajaLugar" hidden><label for="lugar">¿Desde dónde está trabajando?</label><input id="lugar" maxlength="100" placeholder="Ciudad, barrio y lugar (casa, cliente…)"></div>
     <div id="cajaActividad" hidden><label for="actividad">Actividad realizada</label><input id="actividad" maxlength="300"></div>
     <label for="novedades">Novedades (opcional)</label>
     <textarea id="novedades" rows="2" maxlength="300"></textarea>
@@ -107,6 +108,8 @@ $("modalidad").onchange = () => {
   const lista = sitios.filter(s => s.tipo === m);
   $("sitio").replaceChildren(...lista.map(s => new Option(s.nombre, s.nombre)));
   $("cajaSitio").hidden = !(m === "Proyecto" || m === "Oficina");
+  $("cajaLugar").hidden = m !== "Remoto";
+  $("lugar").required = m === "Remoto";
 };
 
 $("tipo").onchange = () => {
@@ -167,6 +170,10 @@ $("marca").onsubmit = async e => {
   e.preventDefault();
   if (!foto) return mensaje("Tome la foto antes de registrar.");
   if (!$("cajaSitio").hidden && !$("sitio").value) return mensaje("No hay sitios para esa modalidad. Avise a la administración.");
+  const remoto = $("modalidad").value === "Remoto";
+  const lugar = $("lugar").value.trim();
+  if (remoto && !lugar) return mensaje("Escriba desde dónde está trabajando.");
+  if (remoto && !ubicacion) return mensaje("En trabajo remoto debe enviar la ubicación. Active el GPS, permita la ubicación y toque Actualizar ubicación.");
   if (!ubicacion && !$("novedades").value.trim()) return mensaje("Sin ubicación debe explicar el motivo en Novedades.");
   idEnvio = idEnvio || Date.now() + "-" + Math.random().toString(36).slice(2);
   $("btnEnviar").disabled = true;
@@ -178,7 +185,7 @@ $("marca").onsubmit = async e => {
       modalidad: $("modalidad").value,
       sitio: $("sitio").value,
       actividad: $("actividad").value,
-      novedades: $("novedades").value,
+      novedades: remoto ? ("Trabaja desde: " + lugar + ". " + $("novedades").value).trim() : $("novedades").value,
       autoriza: $("autoriza").checked,
       foto, ...(ubicacion || {})
     });

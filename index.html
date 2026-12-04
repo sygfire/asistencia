@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Asistencia SG FIRE</title>
+<style>
+  :root { --rojo: #c00000; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: Arial, sans-serif; background: #f4f4f4; color: #222; }
+  header { background: var(--rojo); color: #fff; padding: 16px; text-align: center; font-weight: bold; }
+  main { max-width: 440px; margin: 0 auto; padding: 16px; }
+  label { display: block; margin: 12px 0 4px; font-weight: bold; }
+  input, select, textarea { width: 100%; padding: 12px; font-size: 16px; border: 1px solid #bbb; border-radius: 8px; background: #fff; }
+  button { width: 100%; margin-top: 14px; padding: 14px; font-size: 17px; font-weight: bold; border: 0; border-radius: 8px; background: var(--rojo); color: #fff; }
+  button.sec { background: #fff; color: var(--rojo); border: 2px solid var(--rojo); }
+  button:disabled { opacity: .5; }
+  video, #vista { width: 100%; margin-top: 12px; border-radius: 8px; background: #000; }
+  .check { display: flex; gap: 10px; align-items: flex-start; font-weight: normal; }
+  .check input { width: 22px; height: 22px; flex: none; }
+  .aviso { font-size: 13px; background: #fff; border-left: 4px solid var(--rojo); padding: 10px; }
+  #mensaje { margin-top: 14px; font-weight: bold; text-align: center; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>SISTEMAS Y GESTIONES FIRE S.A.S.<br>Control de asistencia</header>
+<main>
+  <form id="acceso">
+    <label for="codigo">Código</label>
+    <input id="codigo" autocomplete="off" autocapitalize="characters" required>
+    <label for="pin">PIN</label>
+    <input id="pin" type="password" inputmode="numeric" maxlength="4" required>
+    <button>Continuar</button>
+  </form>
+
+  <form id="marca" hidden>
+    <h3 id="saludo"></h3>
+    <label for="tipo">Tipo de marcación</label>
+    <select id="tipo" required><option value="">Elija…</option><option>Entrada</option><option>Salida</option></select>
+    <label for="modalidad">Modalidad</label>
+    <select id="modalidad" required><option value="">Elija…</option><option>Proyecto</option><option>Oficina</option><option>Remoto</option></select>
+    <div id="cajaSitio" hidden><label for="sitio">Proyecto o sitio</label><select id="sitio"></select></div>
+    <div id="cajaActividad" hidden><label for="actividad">Actividad realizada</label><input id="actividad" maxlength="300"></div>
+    <label for="novedades">Novedades (opcional)</label>
+    <textarea id="novedades" rows="2" maxlength="300"></textarea>
+
+    <label>Foto en el lugar</label>
+    <video id="video" autoplay playsinline muted hidden></video>
+    <img id="vista" alt="Foto tomada" hidden>
+    <button type="button" class="sec" id="btnFoto">Abrir cámara</button>
+    <p id="gps" class="aviso">Buscando ubicación…</p>
+    <button type="button" class="sec" id="btnGps">Actualizar ubicación</button>
+
+    <div id="cajaAutoriza" hidden>
+      <p id="textoAutoriza" class="aviso"></p>
+      <label class="check"><input type="checkbox" id="autoriza"> Autorizo el tratamiento de mis datos.</label>
+    </div>
+    <button id="btnEnviar">Registrar</button>
+  </form>
+
+  <p id="mensaje" role="status"></p>
+</main>
+
+<script>
+// Pegue aquí la dirección de la aplicación web de Apps Script (termina en /exec)
+const URL_SERVIDOR = "https://script.google.com/macros/s/AKfycbxD80---BjidXQjq5rN9N-KF1cvvDiIkOZJY6dk0WXGuX_yATo3QmAAQ-vFeptYQJNP-w/exec";
+
+const $ = id => document.getElementById(id);
+let credencial, sitios = [], ubicacion = null, foto = "", camara = null, idEnvio = "";
+
+const mensaje = t => $("mensaje").textContent = t;
+
+async function enviar(datos) {
+  // text/plain evita la verificación previa que Apps Script no admite
+  const r = await fetch(URL_SERVIDOR, {
+    method: "POST",
+    headers: { "Content-Type": "text/plain;charset=utf-8" },
+    body: JSON.stringify(datos)
+  });
+  return r.json();
+}
+
+$("acceso").onsubmit = async e => {
+  e.preventDefault();
+  mensaje("Verificando…");
+  credencial = { codigo: $("codigo").value.trim(), pin: $("pin").value.trim() };
+  try {
+    const r = await enviar({ accion: "validar", ...credencial });
+    if (!r.ok) return mensaje(r.error);
+    sitios = r.sitios;
+    $("saludo").textContent = r.nombre;
+    $("cajaAutoriza").hidden = !r.pideAutorizacion;
+    $("autoriza").required = r.pideAutorizacion;
+    $("textoAutoriza").textContent = r.textoAutorizacion;
+    $("acceso").hidden = true;
+    $("marca").hidden = false;
+    mensaje("");
+    ubicar();
+  } catch (err) {
+    mensaje("No hay conexión con el servidor. Revise la señal e intente de nuevo.");
+  }
+};
+
+$("modalidad").onchange = () => {
+  const m = $("modalidad").value;
+  const lista = sitios.filter(s => s.tipo === m);
+  $("sitio").replaceChildren(...lista.map(s => new Option(s.nombre, s.nombre)));
+  $("cajaSitio").hidden = !(m === "Proyecto" || m === "Oficina");
+};
+
+$("tipo").onchange = () => {
+  const salida = $("tipo").value === "Salida";
+  $("cajaActividad").hidden = !salida;
+  $("actividad").required = salida;
+};
+
+function ubicar() {
+  ubicacion = null;
+  $("gps").textContent = "Buscando ubicación…";
+  const fallo = () => $("gps").textContent =
+    "No se pudo obtener la ubicación. Active el GPS y los permisos, o explique el motivo en Novedades.";
+  if (!navigator.geolocation) return fallo();
+  navigator.geolocation.getCurrentPosition(p => {
+    ubicacion = { lat: p.coords.latitude, lon: p.coords.longitude, precision: p.coords.accuracy };
+    $("gps").textContent = "Ubicación lista (margen de " + Math.round(p.coords.accuracy) + " m).";
+  }, fallo, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+}
+$("btnGps").onclick = ubicar;
+
+function apagarCamara() {
+  if (camara) camara.getTracks().forEach(t => t.stop());
+  camara = null;
+  $("video").hidden = true;
+}
+
+// Solo cámara en vivo: no se permite elegir fotos de la galería
+$("btnFoto").onclick = async () => {
+  if (!camara) {
+    try {
+      camara = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false });
+    } catch (err) {
+      return mensaje("No se pudo abrir la cámara. Revise los permisos o abra el enlace en Chrome o Safari.");
+    }
+    foto = "";
+    $("video").srcObject = camara;
+    $("video").hidden = false;
+    $("vista").hidden = true;
+    $("btnFoto").textContent = "Tomar foto";
+    return mensaje("");
+  }
+  const v = $("video");
+  if (!v.videoWidth) return mensaje("Espere a que se vea la imagen.");
+  const escala = Math.min(1, 800 / Math.max(v.videoWidth, v.videoHeight));
+  const lienzo = document.createElement("canvas");
+  lienzo.width = v.videoWidth * escala;
+  lienzo.height = v.videoHeight * escala;
+  lienzo.getContext("2d").drawImage(v, 0, 0, lienzo.width, lienzo.height);
+  foto = lienzo.toDataURL("image/jpeg", 0.7);
+  $("vista").src = foto;
+  $("vista").hidden = false;
+  apagarCamara();
+  $("btnFoto").textContent = "Repetir foto";
+};
+
+$("marca").onsubmit = async e => {
+  e.preventDefault();
+  if (!foto) return mensaje("Tome la foto antes de registrar.");
+  if (!$("cajaSitio").hidden && !$("sitio").value) return mensaje("No hay sitios para esa modalidad. Avise a la administración.");
+  if (!ubicacion && !$("novedades").value.trim()) return mensaje("Sin ubicación debe explicar el motivo en Novedades.");
+  idEnvio = idEnvio || Date.now() + "-" + Math.random().toString(36).slice(2);
+  $("btnEnviar").disabled = true;
+  mensaje("Enviando…");
+  try {
+    const r = await enviar({
+      accion: "marcar", ...credencial, idEnvio,
+      tipo: $("tipo").value,
+      modalidad: $("modalidad").value,
+      sitio: $("sitio").value,
+      actividad: $("actividad").value,
+      novedades: $("novedades").value,
+      autoriza: $("autoriza").checked,
+      foto, ...(ubicacion || {})
+    });
+    if (!r.ok) { $("btnEnviar").disabled = false; return mensaje(r.error); }
+    $("marca").hidden = true;
+    mensaje("✅ " + r.tipo + " registrada el " + r.fecha + " a las " + r.hora + ". Estado: " + r.estado + ".");
+  } catch (err) {
+    $("btnEnviar").disabled = false;
+    mensaje("No se pudo confirmar el envío. Revise la señal y toque Registrar otra vez.");
+  }
+};
+</script>
+</body>
+</html>

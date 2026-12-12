@@ -37,9 +37,12 @@
   <form id="marca" hidden>
     <h3 id="saludo"></h3>
     <label for="tipo">Tipo de marcación</label>
-    <select id="tipo" required><option value="">Elija…</option><option>Entrada</option><option>Cambio de sitio</option><option>Salida</option></select>
-    <label for="modalidad">Modalidad</label>
-    <select id="modalidad" required><option value="">Elija…</option><option>Proyecto</option><option>Oficina</option><option>Remoto</option></select>
+    <select id="tipo" required><option value="">Elija…</option><option>Entrada</option><option>Cambio de sitio</option><option>Salida</option><option>Inicio de viaje</option><option>Llegada de viaje</option></select>
+    <div id="cajaDestino" hidden><label for="destino">¿A dónde viaja?</label><input id="destino" maxlength="100" placeholder="Ciudad y obra"></div>
+    <div id="cajaLlegada" hidden><label for="llegada">¿A dónde llegó?</label><select id="llegada"><option value="">Elija…</option><option value="fin">Al hotel o a casa (termina mi jornada)</option><option value="sigo">A la obra u oficina (sigo trabajando)</option></select></div>
+    <div id="cajaHotel" hidden><label for="hotel">Nombre del hotel o lugar</label><input id="hotel" maxlength="100"></div>
+    <div id="cajaModalidad"><label for="modalidad">Modalidad</label>
+    <select id="modalidad" required><option value="">Elija…</option><option>Proyecto</option><option>Oficina</option><option>Remoto</option></select></div>
     <div id="cajaSitio" hidden><label for="sitio">Proyecto o sitio</label><select id="sitio"></select></div>
     <div id="cajaLugar" hidden><label for="lugar">¿Desde dónde está trabajando?</label><input id="lugar" maxlength="100" placeholder="Ciudad, barrio y lugar (casa, cliente…)"></div>
     <div id="cajaActividad" hidden><label for="actividad">Actividad realizada</label><input id="actividad" maxlength="300"></div>
@@ -103,20 +106,38 @@ $("acceso").onsubmit = async e => {
   }
 };
 
-$("modalidad").onchange = () => {
-  const m = $("modalidad").value;
+// Salida de viaje, o llegada a hotel o casa: no se elige sitio
+const viajeSinSitio = () => $("tipo").value === "Inicio de viaje" ||
+  ($("tipo").value === "Llegada de viaje" && $("llegada").value !== "sigo");
+
+function mostrarCampos() {
+  const tipo = $("tipo").value;
+  const inicio = tipo === "Inicio de viaje", llego = tipo === "Llegada de viaje";
+  const hotel = llego && $("llegada").value === "fin";
+  const m = viajeSinSitio() ? "" : $("modalidad").value;
   const lista = sitios.filter(s => s.tipo === m);
   $("sitio").replaceChildren(...lista.map(s => new Option(s.nombre, s.nombre)));
   $("cajaSitio").hidden = !(m === "Proyecto" || m === "Oficina");
   $("cajaLugar").hidden = m !== "Remoto";
   $("lugar").required = m === "Remoto";
-};
 
-$("tipo").onchange = () => {
-  const salida = $("tipo").value === "Salida";
+  $("cajaDestino").hidden = !inicio;
+  $("destino").required = inicio;
+  $("cajaLlegada").hidden = !llego;
+  $("llegada").required = llego;
+  $("cajaHotel").hidden = !hotel;
+  $("hotel").required = hotel;
+  $("cajaModalidad").hidden = inicio || (llego && $("llegada").value !== "sigo");
+  $("modalidad").required = !$("cajaModalidad").hidden;
+  // Al llegar de viaje solo se puede seguir en obra u oficina
+  $("modalidad").options[3].disabled = llego;
+  if (llego && $("modalidad").value === "Remoto") { $("modalidad").value = ""; return mostrarCampos(); }
+
+  const salida = tipo === "Salida";
   $("cajaActividad").hidden = !salida;
   $("actividad").required = salida;
-};
+}
+$("modalidad").onchange = $("tipo").onchange = $("llegada").onchange = mostrarCampos;
 
 function ubicar() {
   ubicacion = null;
@@ -170,7 +191,8 @@ $("marca").onsubmit = async e => {
   e.preventDefault();
   if (!foto) return mensaje("Tome la foto antes de registrar.");
   if (!$("cajaSitio").hidden && !$("sitio").value) return mensaje("No hay sitios para esa modalidad. Avise a la administración.");
-  const remoto = $("modalidad").value === "Remoto";
+  const enViaje = viajeSinSitio();
+  const remoto = !enViaje && $("modalidad").value === "Remoto";
   const lugar = $("lugar").value.trim();
   if (remoto && !lugar) return mensaje("Escriba desde dónde está trabajando.");
   if (remoto && !ubicacion) return mensaje("En trabajo remoto debe enviar la ubicación. Active el GPS, permita la ubicación y toque Actualizar ubicación.");
@@ -182,8 +204,9 @@ $("marca").onsubmit = async e => {
     const r = await enviar({
       accion: "marcar", ...credencial, idEnvio,
       tipo: $("tipo").value,
-      modalidad: $("modalidad").value,
-      sitio: $("sitio").value,
+      modalidad: enViaje ? "Viaje" : $("modalidad").value,
+      sitio: enViaje ? "" : $("sitio").value,
+      lugar: $("tipo").value === "Inicio de viaje" ? $("destino").value.trim() : $("hotel").value.trim(),
       actividad: $("actividad").value,
       novedades: remoto ? ("Trabaja desde: " + lugar + ". " + $("novedades").value).trim() : $("novedades").value,
       autoriza: $("autoriza").checked,
